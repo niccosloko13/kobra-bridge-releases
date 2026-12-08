@@ -1,0 +1,55 @@
+name: Publish KOBRA Bridge update manifest
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  publish-manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release channel
+        uses: actions/checkout@v4
+
+      - name: Build latest.json from the published executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "KobraBridge.exe" \
+            --dir dist
+          test -s dist/KobraBridge.exe
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          SHA256="$(sha256sum dist/KobraBridge.exe | awk '{print $1}')"
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/KobraBridge.exe"
+          RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
+          NOTES="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""')"
+
+          jq -n \
+            --arg version "$VERSION" \
+            --arg download_url "$DOWNLOAD_URL" \
+            --arg sha256 "$SHA256" \
+            --arg release_url "$RELEASE_URL" \
+            --arg notes "$NOTES" \
+            '{version:$version, download_url:$download_url, sha256:$sha256, mandatory:false, release_url:$release_url, notes:$notes}' \
+            > latest.json
+
+      - name: Commit update manifest
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json
+          if git diff --cached --quiet; then
+            echo "Manifest unchanged"
+            exit 0
+          fi
+          git commit -m "chore: publish update manifest for ${GITHUB_REF_NAME}"
+          git push
